@@ -83,6 +83,7 @@ server/                       # Backend
 - Server uses **generic query helpers** (queryAll, queryOne, insert, update, deleteById)
 - **snake_case ↔ camelCase** mapping happens automatically in the DB layer
 - **JSON fields** (customFields, schema, items, defaultFields) are serialized/deserialized automatically
+- **Sessions**: login returns a token the client sends as `Authorization: Bearer`; `server/app.ts` puts `requireAuth` (from `server/middleware/auth.ts`) in front of every router except `/api/auth`, which guards its own routes
 - **Inventory types** define per-type field schemas (FieldDefinition[])
 - Items have `customFields: Record<string, unknown>` for type-specific data
 

@@ -1,5 +1,6 @@
 import { UserWithoutPassword, LoginCredentials, RegisterData } from '../types/User';
 import { STORAGE_KEYS, getFromStorage, saveToStorage, removeFromStorage } from './storage';
+import { authHeaders, handleUnauthorized } from './api';
 
 export interface LoginResult {
   user: UserWithoutPassword | null;
@@ -24,6 +25,7 @@ export async function login(credentials: LoginCredentials): Promise<LoginResult>
 
   const user = result.user as UserWithoutPassword;
   saveToStorage(STORAGE_KEYS.CURRENT_USER, user);
+  saveToStorage(STORAGE_KEYS.AUTH_TOKEN, result.token as string);
   return { user };
 }
 
@@ -33,10 +35,20 @@ export function isEmailVerified(_email: string): boolean {
 }
 
 export function logout(): void {
+  // End the server session too; signing out locally does not wait for it.
+  const headers = authHeaders();
+  if (headers.Authorization) {
+    fetch('/api/auth/logout', { method: 'POST', headers }).catch(() => undefined);
+  }
   removeFromStorage(STORAGE_KEYS.CURRENT_USER);
+  removeFromStorage(STORAGE_KEYS.AUTH_TOKEN);
 }
 
 export function getCurrentUser(): UserWithoutPassword | null {
+  // A stored user without a session token cannot call the API, so it counts as signed out.
+  if (!getFromStorage<string>(STORAGE_KEYS.AUTH_TOKEN)) {
+    return null;
+  }
   return getFromStorage<UserWithoutPassword>(STORAGE_KEYS.CURRENT_USER);
 }
 
@@ -112,13 +124,16 @@ export async function updateProfile(
 ): Promise<UserWithoutPassword | null> {
   const response = await fetch(`/api/auth/profile/${userId}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(data),
   });
 
   const result = await response.json();
 
   if (!response.ok) {
+    if (response.status === 401) {
+      handleUnauthorized();
+    }
     throw new Error(result.error || 'Profile update failed');
   }
 
@@ -130,12 +145,17 @@ export async function updateProfile(
 export async function deleteAccount(userId: number): Promise<boolean> {
   const response = await fetch(`/api/auth/profile/${userId}`, {
     method: 'DELETE',
+    headers: authHeaders(),
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      handleUnauthorized();
+    }
     return false;
   }
 
   removeFromStorage(STORAGE_KEYS.CURRENT_USER);
+  removeFromStorage(STORAGE_KEYS.AUTH_TOKEN);
   return true;
 }

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { queryAll, queryOne, update, deleteById } from '../db/index';
+import { requireAdmin, destroyUserSessions } from '../middleware/auth';
 
 const router = Router();
 
@@ -11,17 +12,25 @@ interface UserRow {
   signInCount: number;
   lastSignInAt: string | null;
   lastSignInIp: string | null;
+  emailVerificationToken?: string | null;
+  emailVerificationTokenExpiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-function stripPassword(user: UserRow): Omit<UserRow, 'password'> {
-  const { password, ...rest } = user;
-  return rest;
+const VALID_ROLES = ['user', 'vip', 'admin'];
+
+// Removes the password and the email verification token, which are secrets.
+function stripPassword(user: UserRow): Omit<UserRow, 'password' | 'emailVerificationToken' | 'emailVerificationTokenExpiresAt'> {
+  const safe: Partial<UserRow> = { ...user };
+  delete safe.password;
+  delete safe.emailVerificationToken;
+  delete safe.emailVerificationTokenExpiresAt;
+  return safe as Omit<UserRow, 'password' | 'emailVerificationToken' | 'emailVerificationTokenExpiresAt'>;
 }
 
-// GET / — list all users (without passwords)
-router.get('/', (_req: Request, res: Response) => {
+// GET / — list all users (without passwords), admins only
+router.get('/', requireAdmin, (_req: Request, res: Response) => {
   try {
     const users = queryAll<UserRow>('SELECT * FROM users');
     res.json(users.map(stripPassword));
@@ -31,9 +40,13 @@ router.get('/', (_req: Request, res: Response) => {
   }
 });
 
-// GET /:id — get one user (without password)
+// GET /:id — get one user (without password), admins or the user themself
 router.get('/:id', (req: Request, res: Response) => {
   try {
+    if (req.user?.role !== 'admin' && req.user?.id !== Number(req.params.id)) {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
     const user = queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [req.params.id]);
     if (!user) {
       res.status(404).json({ error: 'User not found' });
@@ -46,14 +59,19 @@ router.get('/:id', (req: Request, res: Response) => {
   }
 });
 
-// PUT /:id/role — update user role
-router.put('/:id/role', (req: Request, res: Response) => {
+// PUT /:id/role — update user role, admins only
+router.put('/:id/role', requireAdmin, (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
     const { role } = req.body;
 
     if (!role) {
       res.status(400).json({ error: 'Role is required' });
+      return;
+    }
+
+    if (!VALID_ROLES.includes(role)) {
+      res.status(400).json({ error: 'Invalid role' });
       return;
     }
 
@@ -69,10 +87,11 @@ router.put('/:id/role', (req: Request, res: Response) => {
   }
 });
 
-// DELETE /:id — delete user
-router.delete('/:id', (req: Request, res: Response) => {
+// DELETE /:id — delete user, admins only
+router.delete('/:id', requireAdmin, (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
+    destroyUserSessions(id);
     const deleted = deleteById('users', id);
     if (!deleted) {
       res.status(404).json({ error: 'User not found' });

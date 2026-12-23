@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { api, ApiError } from './api';
+import { api, ApiError, UNAUTHORIZED_EVENT } from './api';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -79,6 +79,40 @@ describe('api', () => {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
       });
+    });
+  });
+
+  describe('authentication', () => {
+    it('sends the session token when signed in', async () => {
+      vi.mocked(localStorage.getItem).mockImplementation((key) =>
+        key === 'rims_auth_token' ? JSON.stringify('abc123') : null
+      );
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve([]) });
+
+      await api.get('/items');
+
+      expect(mockFetch).toHaveBeenCalledWith('/api/items', {
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer abc123' },
+      });
+      vi.mocked(localStorage.getItem).mockReset();
+    });
+
+    it('clears the session and notifies the app on 401', async () => {
+      const listener = vi.fn();
+      window.addEventListener(UNAUTHORIZED_EVENT, listener);
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        json: () => Promise.resolve({ error: 'Authentication required' }),
+      });
+
+      await expect(api.get('/items')).rejects.toThrow('Authentication required');
+
+      expect(localStorage.removeItem).toHaveBeenCalledWith('rims_current_user');
+      expect(localStorage.removeItem).toHaveBeenCalledWith('rims_auth_token');
+      expect(listener).toHaveBeenCalledTimes(1);
+      window.removeEventListener(UNAUTHORIZED_EVENT, listener);
     });
   });
 

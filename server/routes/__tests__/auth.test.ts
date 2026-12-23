@@ -1,9 +1,17 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
+import type { Request, Response, NextFunction } from 'express';
 import { createApp } from './setup';
 
-const { mockUserQueries, mockRateLimitQueries } = vi.hoisted(() => ({
+const { mockUserQueries, mockRateLimitQueries, session, mockSessions } = vi.hoisted(() => ({
+  // The signed-in user the mocked requireAuth reports; null means signed out.
+  session: { user: null as { id: number; email: string; role: string } | null },
+  mockSessions: {
+    createSession: vi.fn(() => 'test-session-token'),
+    destroySession: vi.fn(),
+    destroyUserSessions: vi.fn(),
+  },
   mockUserQueries: {
     findByEmail: vi.fn(),
     findByVerificationToken: vi.fn(),
@@ -25,6 +33,19 @@ vi.mock('../../db', () => ({
   })),
 }));
 
+vi.mock('../../middleware/auth', () => ({
+  ...mockSessions,
+  requireAuth: (req: Request, res: Response, next: NextFunction) => {
+    if (!session.user) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    req.user = session.user;
+    req.sessionToken = 'test-session-token';
+    next();
+  },
+}));
+
 vi.mock('../../services/emailService', () => ({
   sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
 }));
@@ -42,7 +63,10 @@ const mockUser = {
 };
 
 describe('auth routes', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.user = null;
+  });
 
   describe('POST /login', () => {
     it('returns user on valid credentials', async () => {
@@ -50,6 +74,8 @@ describe('auth routes', () => {
       const res = await request(app).post('/api/auth/login').send({ email: 'test@example.com', password: 'changeme' });
       expect(res.status).toBe(200);
       expect(res.body.user.email).toBe('test@example.com');
+      expect(res.body.token).toBe('test-session-token');
+      expect(mockSessions.createSession).toHaveBeenCalledWith(1);
     });
 
     it('returns 401 on invalid password', async () => {
@@ -139,6 +165,26 @@ describe('auth routes', () => {
   describe('PUT /profile/:id', () => {
     const userRow = { id: 2, email: 'user@example.com', password: 'changeme', role: 'user' };
 
+    beforeEach(() => {
+      session.user = { id: 2, email: 'user@example.com', role: 'user' };
+    });
+
+    it('rejects a request with no session', async () => {
+      session.user = null;
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ password: 'attacker-password', currentPassword: 'changeme' });
+      expect(res.status).toBe(401);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("rejects a change to another user's profile, even for an admin", async () => {
+      session.user = { id: 1, email: 'admin@example.com', role: 'admin' };
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ password: 'attacker-password', currentPassword: 'changeme' });
+      expect(res.status).toBe(403);
+      expect(run).not.toHaveBeenCalled();
+    });
+
     const mockProfileDb = async () => {
       const run = vi.fn();
       const mockDb = { prepare: vi.fn(() => ({ run, get: vi.fn(() => userRow) })) };
@@ -182,11 +228,24 @@ describe('auth routes', () => {
       const res = await request(app).put('/api/auth/profile/2').send({ password: 'new-password-123', currentPassword: 'changeme' });
       expect(res.status).toBe(200);
       expect(run).toHaveBeenCalledTimes(1);
+      expect(mockSessions.destroyUserSessions).toHaveBeenCalledWith(2, 'test-session-token');
     });
   });
 
   describe('DELETE /profile/:id', () => {
+    it('rejects a request with no session', async () => {
+      const res = await request(app).delete('/api/auth/profile/1');
+      expect(res.status).toBe(401);
+    });
+
+    it("rejects deleting another user's account", async () => {
+      session.user = { id: 2, email: 'user@example.com', role: 'user' };
+      const res = await request(app).delete('/api/auth/profile/1');
+      expect(res.status).toBe(403);
+    });
+
     it('deletes account', async () => {
+      session.user = { id: 1, email: 'test@example.com', role: 'user' };
       const mockDb = { prepare: vi.fn(() => ({ run: vi.fn(() => ({ changes: 1 })) })) };
       const { getDatabase } = await import('../../db');
       vi.mocked(getDatabase).mockReturnValue(mockDb as never);
@@ -195,11 +254,26 @@ describe('auth routes', () => {
     });
 
     it('returns 404 when not found', async () => {
+      session.user = { id: 999, email: 'gone@example.com', role: 'user' };
       const mockDb = { prepare: vi.fn(() => ({ run: vi.fn(() => ({ changes: 0 })) })) };
       const { getDatabase } = await import('../../db');
       vi.mocked(getDatabase).mockReturnValue(mockDb as never);
       const res = await request(app).delete('/api/auth/profile/999');
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('POST /logout', () => {
+    it('ends the current session', async () => {
+      session.user = { id: 1, email: 'test@example.com', role: 'user' };
+      const res = await request(app).post('/api/auth/logout');
+      expect(res.status).toBe(200);
+      expect(mockSessions.destroySession).toHaveBeenCalledWith('test-session-token');
+    });
+
+    it('rejects a request with no session', async () => {
+      const res = await request(app).post('/api/auth/logout');
+      expect(res.status).toBe(401);
     });
   });
 });

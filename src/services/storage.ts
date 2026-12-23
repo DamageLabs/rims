@@ -2,6 +2,7 @@ const STORAGE_KEYS = {
   USERS: 'rims_users',
   ITEMS: 'rims_items',
   CURRENT_USER: 'rims_current_user',
+  AUTH_TOKEN: 'rims_auth_token',
   INITIALIZED: 'rims_initialized',
   STOCK_HISTORY: 'rims_stock_history',
   ITEM_TEMPLATES: 'rims_item_templates',

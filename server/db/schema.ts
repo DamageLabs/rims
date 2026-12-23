@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS email_rate_limits (
   last_sent_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inventory_types (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
@@ -129,4 +136,5 @@ CREATE INDEX IF NOT EXISTS idx_stock_history_timestamp ON stock_history(timestam
 CREATE INDEX IF NOT EXISTS idx_cost_history_item_id ON cost_history(item_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_cache_key ON vendor_price_cache(cache_key);
 CREATE INDEX IF NOT EXISTS idx_item_templates_category ON item_templates(category);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 `;
