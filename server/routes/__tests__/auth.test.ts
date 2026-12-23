@@ -136,6 +136,55 @@ describe('auth routes', () => {
     });
   });
 
+  describe('PUT /profile/:id', () => {
+    const userRow = { id: 2, email: 'user@example.com', password: 'changeme', role: 'user' };
+
+    const mockProfileDb = async () => {
+      const run = vi.fn();
+      const mockDb = { prepare: vi.fn(() => ({ run, get: vi.fn(() => userRow) })) };
+      const { getDatabase } = await import('../../db');
+      vi.mocked(getDatabase).mockReturnValue(mockDb as never);
+      return run;
+    };
+
+    it('rejects a password change without currentPassword', async () => {
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ password: 'attacker-password' });
+      expect(res.status).toBe(400);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('rejects an email change without currentPassword', async () => {
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ email: 'attacker@example.com' });
+      expect(res.status).toBe(400);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty or non-string currentPassword', async () => {
+      const run = await mockProfileDb();
+      for (const currentPassword of ['', null, 0, false, ['changeme']]) {
+        const res = await request(app).put('/api/auth/profile/2').send({ password: 'attacker-password', currentPassword });
+        expect(res.status).toBe(400);
+      }
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('rejects a wrong currentPassword', async () => {
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ password: 'attacker-password', currentPassword: 'wrong' });
+      expect(res.status).toBe(400);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('updates the password with the correct currentPassword', async () => {
+      const run = await mockProfileDb();
+      const res = await request(app).put('/api/auth/profile/2').send({ password: 'new-password-123', currentPassword: 'changeme' });
+      expect(res.status).toBe(200);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('DELETE /profile/:id', () => {
     it('deletes account', async () => {
       const mockDb = { prepare: vi.fn(() => ({ run: vi.fn(() => ({ changes: 1 })) })) };
