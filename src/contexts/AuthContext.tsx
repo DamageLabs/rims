@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import { UserWithoutPassword, LoginCredentials, RegisterData } from '../types/User';
 import * as authService from '../services/authService';
 import { LoginResult, RegisterResult } from '../services/authService';
+import { UNAUTHORIZED_EVENT } from '../services/api';
 
 export interface AuthContextType {
   user: UserWithoutPassword | null;
@@ -30,6 +31,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(currentUser);
     }
     setIsLoading(false);
+  }, []);
+
+  useEffect(() => {
+    // The server rejected the session (expired or signed out elsewhere).
+    const handleUnauthorized = () => setUser(null);
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
   }, []);
 
   const login = async (credentials: LoginCredentials): Promise<LoginResult> => {
