@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { userQueries, rateLimitQueries, getDatabase } from '../db';
 import { sendVerificationEmail } from '../services/emailService';
+import { requireAuth, createSession, destroySession, destroyUserSessions } from '../middleware/auth';
 
 const router = Router();
 
@@ -224,7 +225,10 @@ router.post('/login', (_req: Request, res: Response) => {
       'UPDATE users SET sign_in_count = sign_in_count + 1, last_sign_in_at = ?, last_sign_in_ip = ?, updated_at = ? WHERE id = ?'
     ).run(now, '127.0.0.1', now, user.id);
 
+    const token = createSession(user.id);
+
     res.json({
+      token,
       user: {
         id: user.id,
         email: user.email,
@@ -243,10 +247,27 @@ router.post('/login', (_req: Request, res: Response) => {
   }
 });
 
-// PUT /api/auth/profile/:id
-router.put('/profile/:id', (req: Request, res: Response) => {
+// POST /api/auth/logout - end the current session
+router.post('/logout', requireAuth, (req: Request, res: Response) => {
+  try {
+    if (req.sessionToken) {
+      destroySession(req.sessionToken);
+    }
+    res.json({ message: 'Logged out' });
+  } catch (error) {
+    console.error('Logout error:', error);
+    res.status(500).json({ error: 'Logout failed' });
+  }
+});
+
+// PUT /api/auth/profile/:id - a user can only update their own profile
+router.put('/profile/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
+    if (id !== req.user?.id) {
+      res.status(403).json({ error: 'You can only update your own profile' });
+      return;
+    }
     const { email, password, currentPassword } = req.body;
 
     const db = getDatabase();
@@ -281,6 +302,8 @@ router.put('/profile/:id', (req: Request, res: Response) => {
 
     if (password) {
       db.prepare('UPDATE users SET password = ?, updated_at = ? WHERE id = ?').run(password, now, id);
+      // Sign out everywhere else, so an old or stolen session stops working.
+      destroyUserSessions(id, req.sessionToken);
     }
 
     const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Record<string, unknown>;
@@ -303,10 +326,15 @@ router.put('/profile/:id', (req: Request, res: Response) => {
   }
 });
 
-// DELETE /api/auth/profile/:id
-router.delete('/profile/:id', (req: Request, res: Response) => {
+// DELETE /api/auth/profile/:id - a user can only delete their own account
+router.delete('/profile/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const id = Number(req.params.id);
+    if (id !== req.user?.id) {
+      res.status(403).json({ error: 'You can only delete your own account' });
+      return;
+    }
+    destroyUserSessions(id);
     const db = getDatabase();
     const result = db.prepare('DELETE FROM users WHERE id = ?').run(id);
     if (result.changes === 0) {
