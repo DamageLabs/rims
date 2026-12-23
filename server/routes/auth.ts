@@ -256,7 +256,14 @@ router.put('/profile/:id', (req: Request, res: Response) => {
       return;
     }
 
-    if (currentPassword && currentPassword !== row.password) {
+    // The current password is the only proof of identity this route has,
+    // so it is mandatory for every change.
+    if (typeof currentPassword !== 'string' || currentPassword === '') {
+      res.status(400).json({ error: 'Current password is required' });
+      return;
+    }
+
+    if (currentPassword !== row.password) {
       res.status(400).json({ error: 'Current password is incorrect' });
       return;
     }
