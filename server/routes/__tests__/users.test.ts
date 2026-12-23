@@ -10,10 +10,16 @@ vi.mock('../../db/index', () => ({
   deleteById: vi.fn(),
 }));
 
+vi.mock('../../middleware/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../middleware/auth')>()),
+  destroyUserSessions: vi.fn(),
+}));
+
 import userRoutes from '../users';
 import * as db from '../../db/index';
 
-const app = createApp(userRoutes, '/api/users');
+const app = createApp(userRoutes, '/api/users', { id: 99, email: 'admin@example.com', role: 'admin' });
+const userApp = createApp(userRoutes, '/api/users', { id: 1, email: 'test@example.com', role: 'user' });
 
 const mockUser = {
   id: 1, email: 'test@example.com', password: 'secret', role: 'user',
@@ -81,6 +87,50 @@ describe('users routes', () => {
       vi.mocked(db.deleteById).mockReturnValue(false);
       const res = await request(app).delete('/api/users/999');
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('access control', () => {
+    it('stops a non-admin listing users', async () => {
+      const res = await request(userApp).get('/api/users');
+      expect(res.status).toBe(403);
+      expect(db.queryAll).not.toHaveBeenCalled();
+    });
+
+    it('lets a non-admin read their own user', async () => {
+      vi.mocked(db.queryOne).mockReturnValue(mockUser);
+      const res = await request(userApp).get('/api/users/1');
+      expect(res.status).toBe(200);
+    });
+
+    it('stops a non-admin reading another user', async () => {
+      const res = await request(userApp).get('/api/users/2');
+      expect(res.status).toBe(403);
+      expect(db.queryOne).not.toHaveBeenCalled();
+    });
+
+    it('stops a non-admin changing a role, including their own', async () => {
+      const res = await request(userApp).put('/api/users/1/role').send({ role: 'admin' });
+      expect(res.status).toBe(403);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('stops a non-admin deleting a user', async () => {
+      const res = await request(userApp).delete('/api/users/2');
+      expect(res.status).toBe(403);
+      expect(db.deleteById).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown role', async () => {
+      const res = await request(app).put('/api/users/1/role').send({ role: 'superuser' });
+      expect(res.status).toBe(400);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('does not return the email verification token', async () => {
+      vi.mocked(db.queryAll).mockReturnValue([{ ...mockUser, emailVerificationToken: 'secret-token' }]);
+      const res = await request(app).get('/api/users');
+      expect(res.body[0]).not.toHaveProperty('emailVerificationToken');
     });
   });
 });
